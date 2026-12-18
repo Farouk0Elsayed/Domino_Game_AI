@@ -4,8 +4,9 @@ name: Android debug APK
 # as a downloadable artifact.  The project is pure pygame/SDL2 (see
 # buildozer.spec), so no Kivy UI is involved.
 #
-# STATUS: never executed.  This workflow needs the project in a GitHub
-# repository with Actions enabled - see ANDROID_COMPATIBILITY_REPORT.md.
+# STATUS: runs on GitHub Actions (kivy/Domino_Game_AI).  Current known
+# failure: a transient Git HTTP/2 error while p4a clones SDL2_image's jpeg
+# dependency - the workflow now forces Git HTTP/1.1 and retries such errors.
 # It does not install anything on the user's machine: the build runs on the
 # GitHub-hosted runner.
 
@@ -37,6 +38,16 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      # The build log showed HTTP/2 clone failures (curl 92 "HTTP/2 stream
+      # was not closed cleanly: CANCEL", early EOF, invalid index-pack output)
+      # while python-for-android cloned SDL2_image's jpeg dependency.
+      # Forcing HTTP/1.1 for Git is the standard workaround; TLS verification
+      # is left untouched.
+      - name: Configure Git transport
+        run: |
+          git config --global http.version HTTP/1.1
+          echo "git http.version = $(git config --global --get http.version)"
 
       - name: Set up build-host Python
         uses: actions/setup-python@v5
@@ -113,10 +124,35 @@ jobs:
           yes | "$SDKM" --sdk_root="$SDK" "build-tools;$BT"
           yes | "$SDKM" --sdk_root="$SDK" "platforms;android-33"
 
-      - name: Build debug APK
+      # Up to 3 attempts, but only for clearly transient Git/network failures
+      # (the clone errors above). Compiler, dependency and source errors abort
+      # immediately. Every attempt keeps its own log.
+      - name: Build debug APK (retries transient Git/network failures)
         run: |
           set -o pipefail
-          buildozer -v android debug 2>&1 | tee buildozer.log
+          max_attempts=3
+          attempt=0
+          while [ "$attempt" -lt "$max_attempts" ]; do
+            attempt=$((attempt + 1))
+            echo "=== Build attempt $attempt of $max_attempts ==="
+            buildozer -v android debug 2>&1 | tee "buildozer-attempt-${attempt}.log"
+            status=$?
+            if [ "$status" -eq 0 ]; then
+              echo "Build succeeded on attempt $attempt"
+              exit 0
+            fi
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "Build failed after $attempt attempts (exit code $status)"
+              exit "$status"
+            fi
+            if grep -Eq 'RPC failed|early EOF|invalid index-pack output|HTTP/2 stream|Could not resolve host|Connection reset by peer|remote end hung up unexpectedly|fatal: unable to access|Operation timed out|TLS connection was non-properly terminated|The requested URL returned error: 5' "buildozer-attempt-${attempt}.log"; then
+              echo "Transient Git/network failure detected - retrying in $((attempt * 30))s"
+              sleep $((attempt * 30))
+            else
+              echo "Failure is not a transient Git/network error - not retrying"
+              exit "$status"
+            fi
+          done
 
       - name: Upload APK
         if: success()
@@ -127,13 +163,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload build log (always)
+      - name: Upload build logs (always)
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: buildozer-log
           path: |
-            buildozer.log
+            buildozer-attempt-*.log
             buildozer-prepare.log
           if-no-files-found: warn
           retention-days: 14
