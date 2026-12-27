@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Lapis dark from the Egyptian palette (gui/theme.py LAPIS_DARK). -->
+    <color name="ic_launcher_background">#0C1C46</color>
+    <color name="launch_background">#18120E</color>
+</resources>
