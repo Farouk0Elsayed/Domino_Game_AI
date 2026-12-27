@@ -1,26 +1,23 @@
-name: Android debug APK
+name: Android APK (Flutter)
 
-# Builds the Android debug APK with Buildozer on a Linux runner and uploads it
-# as a downloadable artifact.  The project is pure pygame/SDL2 (see
-# buildozer.spec), so no Kivy UI is involved.
-#
-# STATUS: runs on GitHub Actions (kivy/Domino_Game_AI).  Current known
-# failure: a transient Git HTTP/2 error while p4a clones SDL2_image's jpeg
-# dependency - the workflow now forces Git HTTP/1.1 and retries such errors.
-# It does not install anything on the user's machine: the build runs on the
-# GitHub-hosted runner.
+# Cloud build for the Flutter/Dart Android app in mobile/domino_ai/.
+# No local Android SDK is required: everything runs on the GitHub-hosted
+# runner. The previous Python/Kivy/Buildozer workflow was replaced when the
+# Android implementation was rewritten in Flutter (the Windows Pygame app
+# and its packaging are unaffected by this workflow).
 
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
+      - flutter-migration
     paths:
-      - "buildozer.spec"
-      - "main.py"
-      - "resources.py"
-      - "game/**"
-      - "ai/**"
-      - "gui/**"
-      - "assets/**"
+      - "mobile/domino_ai/**"
+      - ".github/workflows/android-build.yml"
+  pull_request:
+    paths:
+      - "mobile/domino_ai/**"
       - ".github/workflows/android-build.yml"
 
 permissions:
@@ -30,146 +27,101 @@ concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  FLUTTER_VERSION: "3.50.4"
+  JAVA_VERSION: "17"
+
 jobs:
-  build-debug-apk:
-    name: Buildozer android debug
-    runs-on: ubuntu-22.04
-    timeout-minutes: 90
+  build:
+    name: Format, analyze, test and build APKs
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile/domino_ai
     steps:
-      - name: Checkout
+      - name: Check out repository
         uses: actions/checkout@v4
 
-      # The build log showed HTTP/2 clone failures (curl 92 "HTTP/2 stream
-      # was not closed cleanly: CANCEL", early EOF, invalid index-pack output)
-      # while python-for-android cloned SDL2_image's jpeg dependency.
-      # Forcing HTTP/1.1 for Git is the standard workaround; TLS verification
-      # is left untouched.
-      - name: Configure Git transport
-        run: |
-          git config --global http.version HTTP/1.1
-          echo "git http.version = $(git config --global --get http.version)"
-
-      - name: Set up build-host Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Set up Java 17
+      - name: Set up Java ${{ env.JAVA_VERSION }}
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: gradle
 
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            git zip unzip autoconf libtool pkg-config \
-            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo6 cmake \
-            libffi-dev libssl-dev ccache
-
-      # The Android SDK/NDK downloaded by Buildozer lives in ~/.buildozer;
-      # caching it turns the first (slow) build into an incremental one.
-      - name: Cache Buildozer global directory (Android SDK/NDK)
-        uses: actions/cache@v4
+      - name: Set up Flutter ${{ env.FLUTTER_VERSION }}
+        uses: subosito/flutter-action@v2
         with:
-          path: ~/.buildozer
-          key: buildozer-global-${{ hashFiles('buildozer.spec') }}
-          restore-keys: |
-            buildozer-global-
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+          cache-key: flutter-${{ env.FLUTTER_VERSION }}
 
-      - name: Cache Buildozer local directory (p4a build)
-        uses: actions/cache@v4
-        with:
-          path: .buildozer
-          key: buildozer-local-${{ hashFiles('buildozer.spec') }}
-          restore-keys: |
-            buildozer-local-
-
-      # buildozer is pinned; python-for-android is fetched by buildozer at
-      # its default branch because no specific p4a revision has been verified
-      # to build this project yet.  Pin p4a.branch/p4a.commit in buildozer.spec
-      # once a working revision is known.
-      - name: Install Buildozer
+      - name: Show toolchain versions
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install buildozer==1.6.0 cython
+          flutter --version
+          dart --version
+          java -version
 
-      # Buildozer 1.6.0 downloads the Android SDK itself on the first build.
-      # This pass is EXPECTED TO FAIL: Buildozer picks the newest build-tools
-      # listed by sdkmanager (currently an uninstallable release candidate,
-      # 38.0.0rc2), the install silently fails and its aidl check aborts.
-      # The SDK/NDK it downloaded is kept, so the next steps can repair it.
-      - name: Prepare Android SDK (first Buildozer pass, expected to stop at its aidl check)
-        continue-on-error: true
+      - name: Resolve dependencies
+        run: flutter pub get
+
+      - name: Check Dart formatting
+        run: dart format --output=none --set-exit-if-changed lib test
+
+      - name: Static analysis
+        run: flutter analyze
+
+      - name: Run unit, parity and widget tests
+        run: flutter test
+
+      # Optional release signing: set KEYSTORE_BASE64 (base64 .jks/.keystore),
+      # KEY_ALIAS, KEYSTORE_PASSWORD and KEY_PASSWORD repository secrets.
+      # Without them the release APK is signed with the debug key (standard
+      # Flutter fallback) and stays installable for sideloading/testing.
+      - name: Configure release signing (optional)
+        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          set -o pipefail
-          buildozer -v android debug 2>&1 | tee buildozer-prepare.log
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/release.jks
+          cat > android/key.properties <<EOF
+          storeFile=app/release.jks
+          storePassword=$KEYSTORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+          echo "Release signing configured from repository secrets."
 
-      # Workaround for the Buildozer bug above (present in 1.6.0 and master):
-      # install the newest STABLE build-tools plus the target platform with the
-      # same sdkmanager. No configured version is changed - the broken RC
-      # selection is simply repaired before the real build.
-      - name: Repair Android SDK build-tools
-        run: |
-          SDK="$HOME/.buildozer/android/platform/android-sdk"
-          SDKM="$SDK/tools/bin/sdkmanager"
-          if [ ! -x "$SDKM" ]; then
-            echo "::error::The Android SDK was not downloaded by the first pass"
-            exit 1
-          fi
-          BT=$("$SDKM" --sdk_root="$SDK" --list 2>/dev/null \
-              | sed -n 's/^ *build-tools;\([0-9][0-9.]*\) .*/\1/p' | sort -V | tail -n 1)
-          echo "Installing stable build-tools $BT"
-          yes | "$SDKM" --sdk_root="$SDK" "build-tools;$BT"
-          yes | "$SDKM" --sdk_root="$SDK" "platforms;android-33"
+      - name: Build debug APK
+        run: flutter build apk --debug
 
-      # Up to 3 attempts, but only for clearly transient Git/network failures
-      # (the clone errors above). Compiler, dependency and source errors abort
-      # immediately. Every attempt keeps its own log.
-      - name: Build debug APK (retries transient Git/network failures)
-        run: |
-          set -o pipefail
-          max_attempts=3
-          attempt=0
-          while [ "$attempt" -lt "$max_attempts" ]; do
-            attempt=$((attempt + 1))
-            echo "=== Build attempt $attempt of $max_attempts ==="
-            buildozer -v android debug 2>&1 | tee "buildozer-attempt-${attempt}.log"
-            status=$?
-            if [ "$status" -eq 0 ]; then
-              echo "Build succeeded on attempt $attempt"
-              exit 0
-            fi
-            if [ "$attempt" -ge "$max_attempts" ]; then
-              echo "Build failed after $attempt attempts (exit code $status)"
-              exit "$status"
-            fi
-            if grep -Eq 'RPC failed|early EOF|invalid index-pack output|HTTP/2 stream|Could not resolve host|Connection reset by peer|remote end hung up unexpectedly|fatal: unable to access|Operation timed out|TLS connection was non-properly terminated|The requested URL returned error: 5' "buildozer-attempt-${attempt}.log"; then
-              echo "Transient Git/network failure detected - retrying in $((attempt * 30))s"
-              sleep $((attempt * 30))
-            else
-              echo "Failure is not a transient Git/network error - not retrying"
-              exit "$status"
-            fi
-          done
+      - name: Build release APK
+        run: flutter build apk --release
 
-      - name: Upload APK
-        if: success()
+      - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dominoai-debug-apk
-          path: bin/*.apk
+          name: domino-ai-debug-apk
+          path: mobile/domino_ai/build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
-          retention-days: 14
 
-      - name: Upload build logs (always)
-        if: always()
+      - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: buildozer-log
+          name: domino-ai-release-apk
+          path: mobile/domino_ai/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-failure-logs
           path: |
-            buildozer-attempt-*.log
-            buildozer-prepare.log
-          if-no-files-found: warn
-          retention-days: 14
+            mobile/domino_ai/build/app/outputs/logs/**
+            mobile/domino_ai/.dart_tool/**
+          if-no-files-found: ignore

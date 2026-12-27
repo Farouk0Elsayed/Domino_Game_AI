@@ -1,6 +1,6 @@
 # Domino-AI
 
-An Egyptian-themed Domino game for desktop and Android, written in Python with pygame - two players, a classic double-six set and an AI opponent built on heuristics, Minimax and Alpha-Beta pruning.
+An Egyptian-themed Domino game for desktop and Android, for Windows written in Python with pygame, for Android rewritten in Flutter/Dart - two players, a classic double-six set and an AI opponent built on heuristics, Minimax and Alpha-Beta pruning.
 
 ---
 
@@ -15,7 +15,7 @@ The graphical interface is drawn entirely in code (no image assets): an Egyptian
 | Platform | Status |
 | --- | --- |
 | Windows desktop | Supported - runs from source, a desktop shortcut or a packaged `.exe` |
-| Android | Source and build configuration ready (Buildozer); the APK must be built on a Linux/WSL machine and has **not** been built or tested on a physical device in this environment |
+| Android | Flutter/Dart app in mobile/domino_ai/; built in GitHub Actions (see below) |
 
 ---
 
@@ -30,7 +30,7 @@ The graphical interface is drawn entirely in code (no image assets): an Egyptian
 - **Responsive GUI** - automatic layout for any screen size, portrait or landscape, with scaled fonts, adaptive domino sizes and a board that fills the table.
 - **Touch support** - finger events are translated to the existing mouse handlers, so taps work on Android without a separate input path; no keyboard is required to play.
 - **Windows integration** - desktop launcher (`.pyw`, no console window), desktop shortcut with the application icon, and an optional single-file `.exe` (PyInstaller).
-- **Android packaging configuration** - Buildozer spec for a python-for-android SDL2 build of the same pygame code.
+- **Android** - Flutter/Dart reimplementation in mobile/domino_ai/ (no Python/Kivy at runtime).
 - **Test suite** - unit, AI, GUI/integration and responsive-layout tests (65 tests).
 
 ---
@@ -82,11 +82,11 @@ ai/
 ## Technology Stack
 
 - **Python 3** (developed and tested with Python 3.14.0)
-- **pygame / pygame-ce 2.5.8** (SDL 2.32.10) - the only runtime dependency (`requirements.txt`: `pygame>=2.5`). On Android, python-for-android's own `pygame` recipe is used instead (currently pygame 2.1.0, see the Android notes).
+- **pygame / pygame-ce 2.5.8** (SDL 2.32.10) - the only runtime dependency (`requirements.txt`: `pygame>=2.5`) for the Windows app. On Android the game is a separate Flutter/Dart implementation (see `mobile/domino_ai/`).
 - **arabic-reshaper**, **python-bidi** - listed as optional in `requirements.txt`; they are not used by the current GUI
 - **unittest** - test framework (standard library)
 - **PyInstaller 6.22.3** - optional Windows executable packaging (`domino.spec`)
-- **Buildozer + python-for-android** - Android packaging (`buildozer.spec`), SDL2 bootstrap with the `pygame` recipe
+- **Flutter 3.50.4 / Dart** - Android implementation in `mobile/domino_ai/` (`material_ui`, custom painters, background-isolate AI)
 
 No web framework, database, networking or online service is used.
 
@@ -122,7 +122,7 @@ Domino-AI/
 │   └── game_screen.py       # table, snake board layout, hands, boneyard, dialogs
 │
 ├── assets/
-│   ├── icon.png             # 512x512 application icon (Android / buildozer)
+│   ├── icon.png             # 512x512 application icon (source for Android mipmaps)
 │   └── icon.ico             # multi-size Windows icon (shortcut, .exe)
 │
 ├── tools/
@@ -138,7 +138,8 @@ Domino-AI/
 ├── Domino-AI.bat            # console launcher fallback
 ├── create_shortcut.ps1      # creates the desktop shortcut (.lnk) with the icon
 ├── domino.spec              # PyInstaller configuration
-├── buildozer.spec           # Android packaging configuration
+├── mobile/
+│   └── domino_ai/           # Flutter/Dart Android app (engine, AI, UI, tests)
 └── dist/
     └── Domino-AI.exe        # packaged Windows executable (optional)
 ```
@@ -192,85 +193,21 @@ The window opens resizable; the layout adapts to any window size.
 
 ---
 
-## Running on Android
+## Running on Android (Flutter)
 
-The game is a pure pygame/SDL2 application, so it is packaged with **python-for-android via Buildozer** using the **SDL2 bootstrap** (`p4a.bootstrap = sdl2` in `buildozer.spec`) and the `pygame` recipe - the same Python code that runs on the desktop. Buildozer does not run on native Windows: use WSL (Ubuntu) or a Linux machine.
+The Android app is a native Flutter/Dart reimplementation in `mobile/domino_ai/` - no Python, Kivy, Pygame-for-Android or Buildozer is involved, and gameplay is fully offline (the release manifest requests no permissions). The Dart engine and AI (Greedy for Medium; Minimax + Alpha-Beta with hidden-hand sampling for Hard) mirror the Python reference in `game/` and `ai/`; Python-generated parity fixtures in `mobile/domino_ai/test/fixtures/parity.json` pin the heuristic and layout behaviour.
 
-### Prerequisites (Ubuntu/WSL)
+The recommended way to get an APK is the cloud build - no local Android SDK is required:
 
-```bash
-sudo apt update
-sudo apt install -y git zip unzip openjdk-17-jdk python3-venv python3-pip \
-    autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev \
-    libtinfo6 cmake libffi-dev libssl-dev
-```
+1. Open the repository, then **Actions** > **Android APK**.
+2. Open the latest successful run and download `domino-ai-debug-apk` (quick sideload build) or `domino-ai-release-apk` (release build; debug-signed unless signing secrets are configured - see `mobile/domino_ai/README.md`).
+3. Copy the APK to the phone and open it (allow installation from unknown sources), or run `adb install -r app-debug.apk`.
 
-Install Buildozer in a **dedicated virtual environment** instead of globally:
+Application ID: `org.dominoai.dominoai`, label `Domino-AI`, version `1.0.0+1` (see `mobile/domino_ai/pubspec.yaml`).
 
-```bash
-python3 -m venv ~/.venvs/buildozer
-source ~/.venvs/buildozer/bin/activate
-python -m pip install --upgrade pip
-python -m pip install buildozer cython
-```
+To build locally you need the Flutter SDK (3.50.4) and the Android SDK; see `mobile/domino_ai/README.md` for the exact verified commands.
 
-If the python-for-android version used by the build asks for a specific Cython version, install exactly that version in the same environment.
-
-### Build
-
-```bash
-# copy the project into the Linux home directory first (faster and avoids
-# permission problems on /mnt and /media drives). Replace /path/to/Domino-AI
-# with your checkout location; in WSL, wslpath 'E:\path\to\Domino-AI'
-# prints the matching Linux path.
-cp -r /path/to/Domino-AI ~/Domino-AI
-cd ~/Domino-AI
-
-buildozer -v android debug
-```
-
-The first build downloads the Android SDK/NDK (several GB) and takes a long time; later builds are incremental.
-
-### Output
-
-```text
-bin/dominoai-1.0-arm64-v8a_armeabi-v7a-debug.apk
-```
-
-### Installing with adb (Android Platform Tools)
-
-`adb` is not a Python package - it ships with **Android Platform Tools**:
-
-- With Android Studio: install *SDK Platform-Tools* from the SDK Manager (they land in `<SDK>/platform-tools`).
-- Without Android Studio: download *SDK Platform Tools* from <https://developer.android.com/tools/releases/platform-tools>, unzip it and add the folder to `PATH`.
-- On WSL: the simplest option is the Windows `adb.exe` (callable from WSL when Windows platform-tools is on `PATH`); or `sudo apt install android-tools-adb`, but USB access from WSL itself additionally requires usbipd-win.
-
-Verify that adb is available before installing:
-
-```bash
-adb version
-adb devices    # the phone must appear as "device" (enable USB debugging)
-```
-
-Then install:
-
-```bash
-adb install -r bin/dominoai-1.0-arm64-v8a_armeabi-v7a-debug.apk
-```
-
-Or copy the APK to the phone and open it (allow installation from unknown sources).
-
-### Android compatibility notes
-
-`buildozer.spec` sets: package `org.dominoai.dominoai`, version 1.0, fullscreen, both orientations allowed, **no permissions** (the game is fully offline), SDL2 bootstrap, `requirements = python3, pygame`, target API 33, minimum API 24, NDK API 24 and NDK 28c.
-
-These values were checked against the current python-for-android sources:
-
-- **NDK and API levels** - p4a recommends NDK 28c, NDK API 24 and target API 33 (it only enforces NDK major version >= 25; 33 is marked as the highest target API tested with SDL2, minimum 30). Buildozer's default template hints at a higher target API, so higher values may work - but they are unverified for the SDL2 bootstrap here.
-- **Python and pygame recipes** - the p4a `python3` recipe currently builds Python 3.14.2, while its `pygame` recipe still pins pygame 2.1.0 (last updated in 2021). The game only uses stable pygame 2 APIs, but whether the old recipe compiles against that Python is an upstream question that can only be answered by running the build. Open p4a issues report pygame packaging problems (#3405 runtime SIMD blitter crash, #3097 missing `_freetype`), so a first build may fail inside p4a itself - that would be a toolchain issue, not a problem in this project's code.
-- **Release** - a Play Store release would need a higher target API and a signed AAB; this configuration produces a debug APK for sideloading.
-
-> **Status:** configuration ready, **APK not built**. The APK could not be built in this environment (Windows; Buildozer requires Linux and no Android SDK/NDK is installed). Installation and touch behaviour on a physical device have **not** been verified.
+> **Status:** the Windows Pygame app is unchanged. Android behaviour was verified with Dart unit/widget/parity tests and by inspecting the CI-built APK; on-device gameplay verification depends on emulator/device availability in CI (see the mobile README limitations).
 
 ---
 
@@ -329,7 +266,7 @@ The GUI tests run headless with the SDL dummy video driver, so no display is nee
 - **The shortcut does nothing** - run `create_shortcut.ps1` again; it resolves the current Python. Errors from `launcher.pyw` appear in a dialog and are also written to `domino_launcher.log`.
 - **Missing assets / fonts look generic** - this is expected without custom fonts: the game falls back to system fonts. Drop a `.ttf`/`.otf` into `assets/fonts/` to use it.
 - **Running from another folder** - both `python main.py` and the launcher are working-directory independent (`resources.py` resolves paths from the application location). If you get import errors you are probably running a copied file outside the project.
-- **Android build fails** - buildozer needs a Linux environment (WSL), OpenJDK 17 and enough disk space for the SDK/NDK; run the first build with `-v` to see the actual error. Do not use Java 21+ toolchains with older Gradle versions.
+- **Android build fails locally** - prefer the GitHub Actions cloud build (no local SDK needed); for a local build use Flutter 3.50.4 + JDK 17 and see mobile/domino_ai/README.md.
 - **Touch does nothing on Android** - taps are converted from SDL `FINGER` events; make sure `SDL_TOUCH_MOUSE_EVENTS` was not re-enabled by the environment (the game disables it at startup to avoid double handling).
 
 ---
