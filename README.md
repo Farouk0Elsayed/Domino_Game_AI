@@ -86,6 +86,8 @@ assets are required to play.
 - **Touch controls on Android** — tap a tile, then tap a glowing end slot to
   place it; tap the boneyard to draw; Android back button and pause/resume
   are handled.
+- **Real-device tested** — the Android APK has been installed and
+  successfully tested on a physical Android device.
 - **Fully offline** — neither version needs a network connection or a
   server; the Android release APK requests no permissions.
 
@@ -361,7 +363,7 @@ contributions.)
 
 Planned / under consideration (not yet implemented):
 
-- On-device and emulator gameplay verification of the Android APK in CI
+- Automated Android emulator gameplay testing in CI.
 - Proper release signing (dedicated keystore) for store distribution
 - Gameplay screenshots and a demonstration video
 - Additional AI difficulty levels beyond Medium/Hard
