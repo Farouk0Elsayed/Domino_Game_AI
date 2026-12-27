@@ -80,8 +80,9 @@ jobs:
       # Without them the release APK is signed with the debug key (standard
       # Flutter fallback) and stays installable for sideloading/testing.
       - name: Configure release signing (optional)
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        if: env.HAS_KEYSTORE == 'true'
         env:
+          HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
